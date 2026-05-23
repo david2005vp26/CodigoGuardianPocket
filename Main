@@ -1,0 +1,213 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// ════════════════════════════════════════════
+//  CONFIGURACIÓN
+// ════════════════════════════════════════════
+const char* WIFI_SSID     = "iPhone de David Felipe";
+const char* WIFI_PASS     = "David2005";
+const char* BOT_TOKEN     = "8543939332:AAHpfkuTgCTAT5e4HG8EV3uQYFEfk1lwZ2s";
+const char* CHAT_ID       = "8569871623";
+const int   GPIO_LUZ      = 15;
+const int   GPIO_LED      = 23;   // pin LED
+const long  COOLDOWN_MS   = 30000;
+
+// ── OLED ──────────────────────────────────
+#define SCREEN_WIDTH  128
+#define SCREEN_HEIGHT  64
+#define OLED_RESET     -1
+// ════════════════════════════════════════════
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+unsigned long lastSentAt  = -30000;
+int           alertCount  = 0;
+bool          alertaActiva = false;
+
+void checkWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return;
+  Serial.print("Reconectando WiFi");
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  int i = 0;
+  while (WiFi.status() != WL_CONNECTED && i++ < 20) {
+    delay(500); Serial.print(".");
+  }
+  Serial.println(WiFi.status() == WL_CONNECTED ? " OK" : " FALLO");
+}
+
+void sendTelegram() {
+  alertCount++;
+  Serial.println("━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+  Serial.println("Enviando Telegram...");
+
+  String msg = 
+    "🚨 ALERTA DE ROBO 🚨\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "⚠️ Sensor activado: LUZ detectada en zona oscura\n"
+    "🔢 Numero de alerta: #" + String(alertCount) + "\n"
+    "📡 Dispositivo: Sistema AntiRobo ESP32\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "QUE HACER AHORA:\n"
+    "1. Mantener la calma\n"
+    "2. NO confrontar al ladron\n"
+    "3. Llamar al 123 (Policia Colombia)\n"
+    "4. Llamar al 112 (Emergencias)\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "CONTACTOS DE EMERGENCIA:\n"
+    "Policia Nacional: https://www.policia.gov.co\n"
+    "Denuncia en linea: https://adenunciar.policia.gov.co\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "Revisa el area inmediatamente.";
+
+  WiFiClientSecure client;
+  client.setInsecure();
+
+  HTTPClient http;
+  String url = "https://api.telegram.org/bot";
+  url += BOT_TOKEN;
+  url += "/sendMessage";
+
+  http.begin(client, url);
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.setTimeout(10000);
+
+  String body = "chat_id=";
+  body += CHAT_ID;
+  body += "&text=";
+  body += msg;
+
+  int code = http.POST(body);
+  http.end();
+
+  if (code == 200) {
+    Serial.println("✓ Mensaje enviado OK");
+  } else {
+    Serial.printf("✗ Error — HTTP %d\n", code);
+  }
+  Serial.printf("Total alertas: %d\n", alertCount);
+  Serial.println("━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+}
+
+void mostrarAlerta() {
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(3);
+  display.setCursor(25, 0);
+  display.println("SOS");
+  display.drawLine(0, 28, 128, 28, SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(5, 35);
+  display.println("INTENTO DE ROBO");
+  display.setCursor(5, 48);
+  display.print("Alerta #");
+  display.println(alertCount);
+  display.display();
+}
+
+void mostrarEspera() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(20, 28);
+  display.println("Sistema activo");
+  display.display();
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO_LUZ, INPUT);
+  pinMode(GPIO_LED, OUTPUT);
+  digitalWrite(GPIO_LED, LOW);
+
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("Error OLED — verifica conexiones");
+  } else {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(20, 28);
+    display.println("Conectando WiFi...");
+    display.display();
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  delay(1000);
+
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.print("Conectando WiFi");
+  int i = 0;
+  while (WiFi.status() != WL_CONNECTED && i++ < 60) {
+    delay(500); Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\nWiFi OK — listo");
+    display.clearDisplay();
+    display.setCursor(25, 28);
+    display.println("WiFi OK!");
+    display.display();
+    delay(1500);
+    mostrarEspera();
+  } else {
+    Serial.println("\nSin WiFi");
+    display.clearDisplay();
+    display.setCursor(20, 28);
+    display.println("Sin WiFi");
+    display.display();
+  }
+}
+
+void loop() {
+  checkWiFi();
+
+  bool alerta = digitalRead(GPIO_LUZ) == LOW;
+
+  // ── Control LED ───────────────────────────
+  digitalWrite(GPIO_LED, alerta ? HIGH : LOW);
+
+  // ── Control OLED ──────────────────────────
+  static bool estadoAnterior = true;
+  if (alerta != estadoAnterior) {
+    estadoAnterior = alerta;
+    if (alerta) {
+      alertaActiva = true;
+      Serial.println(">>> LUZ detectada");
+      mostrarAlerta();
+      // Manda el primer mensaje instantáneo
+      sendTelegram();
+      lastSentAt = millis();
+    } else {
+      alertaActiva = false;
+      Serial.println(">>> OSCURIDAD detectada — en espera");
+      mostrarEspera();
+    }
+  }
+
+  if (alertaActiva) {
+    mostrarAlerta();
+  }
+
+  // ── Envío Telegram cada 30s si sigue la alerta ──
+  if (alerta) {
+    unsigned long now = millis();
+    if (now - lastSentAt > COOLDOWN_MS) {
+      lastSentAt = now;
+      sendTelegram();
+      mostrarAlerta();
+    } else {
+      static unsigned long ultimoPrint = 0;
+      if (now - ultimoPrint > 5000) {
+        ultimoPrint = now;
+        Serial.printf("Cooldown: %lds para proxima alerta\n",
+                      (COOLDOWN_MS - (now - lastSentAt)) / 1000);
+      }
+    }
+  }
+
+  delay(100);
+}
